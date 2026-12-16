@@ -86,8 +86,8 @@ function DungeonOrganizer:New()
     obj.adMode = obj.settings.adMode or "HC"
     obj.dungeonName = obj.settings.dungeonName or "Daily HC"
     obj.roleCounts = obj.settings.roleCounts or { tank = 1, healer = 1, dps = 3 }
-    obj.targetChannels = obj.settings.targetChannels or { "world", "global", "lfg", "lookingforgroup" }
-    obj.channelOptions = { "world", "global", "lfg", "lookingforgroup" }
+    obj.targetChannels = obj.settings.targetChannels or { 1, 2, 3 }
+    obj.channelOptions = { 1, 2, 3 }
 
     obj.activeChannels = {}
     obj.recentWhispers = {}
@@ -237,23 +237,14 @@ end
 
 function DungeonOrganizer:RefreshChannels()
     self.activeChannels = {}
-    local found = false
-    for i = 1, 20 do
-        local id, name = GetChannelName(i)
-        if name and id and id > 0 then
-            local lowName = name:lower()
-            for _, pattern in ipairs(self.targetChannels) do
-                if lowName:find(pattern:lower()) then
-                    table.insert(self.activeChannels, id)
-                    found = true
-                    print("|cff69ccf0DO: Channel found:|r [" .. id .. "] " .. name)
-                    break
-                end
-            end
+
+    for _, channelNumber in ipairs(self.targetChannels) do
+        local id, name = GetChannelName(channelNumber)
+
+        -- Nur Kanäle verwenden, in denen der Spieler ist
+        if id and id > 0 and name then
+            table.insert(self.activeChannels, id)
         end
-    end
-    if not found then
-        print("|cffff0000DO Warning: No target channels found! Join /world, /lfg or /suchenachgruppe.|r")
     end
 end
 
