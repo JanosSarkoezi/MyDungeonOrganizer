@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: DungeonOrganizer
+## Notes: Automatisches LFM und Auto-Invite fuer WoW Forever.
+## Author: SAJ
+## Version: 1.0
+## SavedVariables: DO_Settings
+
+DungeonOrganizer.lua
