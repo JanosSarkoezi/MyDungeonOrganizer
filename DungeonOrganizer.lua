@@ -33,17 +33,24 @@ end
 -- UI-Farben und -Helfer
 -- ============================================================
 
--- Classic-WoW-inspirierte Farbpalette
 local COLORS = {
-    accent   = { 0.83, 0.66, 0.32, 1 },
-    accentLo = { 0.83, 0.66, 0.32, 0.45 },
-    bg       = { 0.055, 0.043, 0.030, 0.98 },
-    input    = { 0.025, 0.020, 0.015, 0.96 },
-    border   = { 0.48, 0.36, 0.19, 1 },
+    accent      = { 0.83, 0.66, 0.32, 1.00 },
+    accentLo    = { 0.83, 0.66, 0.32, 0.35 },
+    bg          = { 0.055, 0.043, 0.030, 0.98 },
+    panel       = { 0.140, 0.110, 0.080, 0.95 },
+    panelActive = { 0.320, 0.235, 0.115, 0.98 },
+    panelHover  = { 0.220, 0.170, 0.100, 0.98 },
+    input       = { 0.040, 0.032, 0.024, 0.98 },
+    border      = { 0.48, 0.36, 0.19, 1.00 },
+    borderDim   = { 0.26, 0.20, 0.12, 0.90 },
+    textGold    = { 1.00, 0.84, 0.48, 1.00 },
+    textLight   = { 0.92, 0.89, 0.82, 1.00 },
+    textMuted   = { 0.72, 0.62, 0.44, 1.00 },
 }
 
 local function DrawBorder(frame, color)
     color = color or COLORS.border
+    frame._borders = {}
     local function edge(p1, p2, w, h)
         local t = frame:CreateTexture(nil, "BORDER")
         t:SetPoint(p1, frame, p1, 0, 0)
@@ -51,6 +58,7 @@ local function DrawBorder(frame, color)
         if w then t:SetWidth(w) end
         if h then t:SetHeight(h) end
         t:SetColorTexture(unpack(color))
+        table.insert(frame._borders, t)
     end
     edge("TOPLEFT", "TOPRIGHT", nil, 1)
     edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
@@ -58,12 +66,61 @@ local function DrawBorder(frame, color)
     edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
 end
 
-local function ApplyPanel(frame, bgColor)
-    bgColor = bgColor or COLORS.input
+local function SetBorderColor(frame, color)
+    if not frame._borders then return end
+    for _, t in ipairs(frame._borders) do
+        t:SetColorTexture(unpack(color))
+    end
+end
+
+local function ApplyPanel(frame, bgColor, borderColor)
+    bgColor = bgColor or COLORS.panel
     local bg = frame:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(true)
     bg:SetColorTexture(unpack(bgColor))
-    DrawBorder(frame)
+    frame._bg = bg
+    DrawBorder(frame, borderColor or COLORS.borderDim)
+end
+
+local function CreateFlatButton(parent, width, height, text, bgColor, activeColor)
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(width, height)
+    ApplyPanel(btn, bgColor or COLORS.panel, COLORS.borderDim)
+
+    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("CENTER")
+    label:SetText(text)
+    label:SetTextColor(unpack(COLORS.textLight))
+    btn.label = label
+    btn._baseBg = bgColor or COLORS.panel
+    btn._activeBg = activeColor or COLORS.panelActive
+    btn._isActive = false
+
+    function btn:SetActive(state)
+        self._isActive = state and true or false
+        if self._isActive then
+            self._bg:SetColorTexture(unpack(self._activeBg))
+            SetBorderColor(self, COLORS.accent)
+            self.label:SetTextColor(unpack(COLORS.textGold))
+        else
+            self._bg:SetColorTexture(unpack(self._baseBg))
+            SetBorderColor(self, COLORS.borderDim)
+            self.label:SetTextColor(unpack(COLORS.textLight))
+        end
+    end
+
+    btn:SetScript("OnEnter", function(self)
+        if not self._isActive then
+            self._bg:SetColorTexture(unpack(COLORS.panelHover))
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        if not self._isActive then
+            self._bg:SetColorTexture(unpack(self._baseBg))
+        end
+    end)
+
+    return btn
 end
 
 local function GetGroupSize()
@@ -75,6 +132,10 @@ local function GetGroupSize()
     local party = GetNumPartyMembers and GetNumPartyMembers() or 0
     return party > 0 and (party + 1) or 0
 end
+
+-- ============================================================
+-- KONSTRUKTOR
+-- ============================================================
 
 function DungeonOrganizer:New()
     local obj = setmetatable({}, DungeonOrganizer)
@@ -91,8 +152,8 @@ function DungeonOrganizer:New()
 
     obj.activeChannels = {}
     obj.recentWhispers = {}
-    obj.groupRadios = {}
-    obj.activityRadios = {}
+    obj.groupButtons = {}
+    obj.activityButtons = {}
     obj.internalTimer = 0
     obj.levelCheckDelay = nil
 
@@ -105,12 +166,12 @@ function DungeonOrganizer:New()
 end
 
 -- ============================================================
--- UI GENERATION
+-- HAUPTFENSTER
 -- ============================================================
 
 function DungeonOrganizer:CreateMainFrame()
     local f = CreateFrame("Frame", "DungeonOrganizerMain", UIParent)
-    f:SetSize(430, 440)
+    f:SetSize(460, 468)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
@@ -124,111 +185,77 @@ function DungeonOrganizer:CreateMainFrame()
     bg:SetColorTexture(unpack(COLORS.bg))
     DrawBorder(f, COLORS.border)
 
-    local titleBar = f:CreateTexture(nil, "BORDER")
-    titleBar:SetPoint("TOPLEFT", 2, -2)
-    titleBar:SetPoint("TOPRIGHT", -2, -2)
-    titleBar:SetHeight(34)
-    titleBar:SetColorTexture(0.13, 0.095, 0.045, 1)
-
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -10)
+    title:SetPoint("TOPLEFT", 18, -14)
     title:SetText("|cffffd77aDungeon Organizer|r")
 
     local version = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    version:SetPoint("RIGHT", f, "TOPRIGHT", -42, -17)
+    version:SetPoint("RIGHT", f, "TOPRIGHT", -44, -22)
     version:SetText("|cffc5a66av1.3|r")
 
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    closeBtn:SetPoint("TOPRIGHT", -2, -2)
+    closeBtn:SetPoint("TOPRIGHT", -4, -4)
     closeBtn:SetSize(26, 26)
     closeBtn:SetScript("OnClick", function() f:Hide() end)
 
     local divider = f:CreateTexture(nil, "ARTWORK")
-    divider:SetPoint("TOPLEFT", 10, -38)
-    divider:SetPoint("TOPRIGHT", -10, -38)
-    divider:SetHeight(2)
-    divider:SetColorTexture(unpack(COLORS.accent))
+    divider:SetPoint("TOPLEFT", 16, -42)
+    divider:SetPoint("TOPRIGHT", -16, -42)
+    divider:SetHeight(1)
+    divider:SetColorTexture(unpack(COLORS.accentLo))
 
     f:Hide()
-    self.frame = f
     self.mainFrame = f
 end
 
-function DungeonOrganizer:CreateSectionHeader(text, y)
-    local fs = self.frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    fs:SetPoint("TOPLEFT", 20, y)
-    fs:SetText("|cffffd77a" .. text .. "|r")
-
-    local line = self.frame:CreateTexture(nil, "ARTWORK")
-    line:SetPoint("LEFT", fs, "RIGHT", 8, 0)
-    line:SetPoint("RIGHT", self.frame, "RIGHT", -20, 0)
-    line:SetHeight(1)
-    line:SetColorTexture(unpack(COLORS.accentLo))
+function DungeonOrganizer:CreateSectionLabel(parent, text, x, y)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", x, y)
+    fs:SetText("|cffffe29a" .. text .. "|r")
     return fs
 end
 
-function DungeonOrganizer:CreateRoleInput(label, y)
-    local fs = self.frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("TOPLEFT", 28, y)
-    fs:SetText(label)
-    fs:SetWidth(120)
-    fs:SetJustifyH("LEFT")
+function DungeonOrganizer:CreateRoleCard(parent, label, x, y, width, height, initialValue)
+    local card = CreateFrame("Frame", nil, parent)
+    card:SetSize(width, height)
+    card:SetPoint("TOPLEFT", x, y)
+    ApplyPanel(card, COLORS.panel, COLORS.borderDim)
 
-    local eb = CreateFrame("EditBox", nil, self.frame)
-    eb:SetSize(40, 22)
-    eb:SetPoint("TOPLEFT", 166, y + 1)
-    ApplyPanel(eb, COLORS.input)
-    eb:SetFontObject("ChatFontNormal")
+    local title = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title:SetPoint("TOP", 0, -10)
+    title:SetText("|cffffd77a" .. label .. "|r")
+
+    local eb = CreateFrame("EditBox", nil, card)
+    eb:SetSize(44, 24)
+    eb:SetPoint("BOTTOM", 0, 10)
+    eb:SetFontObject("GameFontNormalLarge")
     eb:SetJustifyH("CENTER")
-    eb:SetTextInsets(4, 4, 0, 0)
     eb:SetAutoFocus(false)
     eb:SetNumeric(true)
     eb:SetMaxLetters(2)
+    eb:SetText(tostring(initialValue or 0))
     eb:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
-    eb:SetScript("OnEnterPressed", function(s) s:ClearFocus(); if self.SaveSettings then self:SaveSettings() end end)
+    eb:SetScript("OnEnterPressed", function(s)
+        s:ClearFocus()
+        if self.SaveSettings then self:SaveSettings() end
+    end)
 
-    local minus = CreateFrame("Button", nil, self.frame, "UIPanelButtonTemplate")
-    minus:SetSize(22, 22)
-    minus:SetText("-")
-    minus:SetPoint("RIGHT", eb, "LEFT", -4, 0)
+    local minus = CreateFlatButton(card, 22, 22, "-", COLORS.input, COLORS.panelActive)
+    minus:SetPoint("LEFT", card, "BOTTOMLEFT", 10, 22)
     minus:SetScript("OnClick", function()
         local v = (tonumber(eb:GetText()) or 0) - 1
         eb:SetText(v < 0 and 0 or v)
         if self.SaveSettings then self:SaveSettings() end
     end)
 
-    local plus = CreateFrame("Button", nil, self.frame, "UIPanelButtonTemplate")
-    plus:SetSize(22, 22)
-    plus:SetText("+")
-    plus:SetPoint("LEFT", eb, "RIGHT", 4, 0)
+    local plus = CreateFlatButton(card, 22, 22, "+", COLORS.input, COLORS.panelActive)
+    plus:SetPoint("RIGHT", card, "BOTTOMRIGHT", -10, 22)
     plus:SetScript("OnClick", function()
         eb:SetText((tonumber(eb:GetText()) or 0) + 1)
         if self.SaveSettings then self:SaveSettings() end
     end)
 
     return eb
-end
-
-function DungeonOrganizer:CreateRadio(label, x, y, group, onClick)
-    local cb = CreateFrame("CheckButton", nil, self.frame, "UICheckButtonTemplate")
-    cb:SetPoint("TOPLEFT", x, y)
-    cb:SetSize(22, 22)
-
-    local text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    text:SetText(label)
-    text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-
-    local width = text:GetStringWidth() or 40
-    if width < 10 then width = 40 end
-    cb:SetHitRectInsets(0, -(width + 6), 0, 0)
-
-    cb:SetScript("OnClick", function(button)
-        for _, btn in ipairs(group) do btn:SetChecked(false) end
-        button:SetChecked(true)
-        onClick()
-    end)
-    table.insert(group, cb)
-    return cb
 end
 
 -- ============================================================
@@ -240,8 +267,6 @@ function DungeonOrganizer:RefreshChannels()
 
     for _, channelNumber in ipairs(self.targetChannels) do
         local id, name = GetChannelName(channelNumber)
-
-        -- Nur Kanäle verwenden, in denen der Spieler ist
         if id and id > 0 and name then
             table.insert(self.activeChannels, id)
         end
@@ -385,15 +410,17 @@ function DungeonOrganizer:ToggleSearch()
     self.isRunning = not self.isRunning
     if self.isRunning then
         self:RefreshChannels()
-        self.btn:SetText("Stop Search")
-        if self.statusText then self.statusText:SetText("|cff55dd55Suche aktiv|r") end
+        self.btn.label:SetText("Stop Search")
+        self.btn:SetActive(true)
+        if self.statusText then self.statusText:SetText("|cff55dd55• Suche aktiv|r") end
         self.recentWhispers = {}
         self.internalTimer = 0
         print("|cff00ff00DO: Search started...|r")
         self:PostLFM(true)
     else
-        self.btn:SetText("Start Search")
-        if self.statusText then self.statusText:SetText("|cffc5a66aBereit / pausiert|r") end
+        self.btn.label:SetText("Start Search")
+        self.btn:SetActive(false)
+        if self.statusText then self.statusText:SetText("|cffc5a66a• Bereit • Keine aktive Suche|r") end
         print("|cffffd100DO: Search paused.|r")
     end
 end
@@ -447,16 +474,16 @@ function DungeonOrganizer:SaveSettings()
     self.settings.targetChannels = self.targetChannels
 end
 
+-- ============================================================
+-- UI AUFBAU (2 TABS: Dungeon & Channels)
+-- ============================================================
+
 function DungeonOrganizer:ShowTab(tabName)
     for name, page in pairs(self.pages) do
         if name == tabName then page:Show() else page:Hide() end
     end
     for name, button in pairs(self.tabButtons) do
-        if name == tabName then
-            button:LockHighlight()
-        else
-            button:UnlockHighlight()
-        end
+        button:SetActive(name == tabName)
     end
     self.currentTab = tabName
 end
@@ -467,35 +494,36 @@ function DungeonOrganizer:BuildUI()
     self.tabButtons = {}
 
     local tabNames = {
-        { key = "dungeon", label = "Dungeon" },
-        { key = "roles", label = "Rollen" },
+        { key = "dungeon",  label = "Dungeon" },
         { key = "channels", label = "Channels" },
     }
 
+    local tabWidth = 210
     for i, tab in ipairs(tabNames) do
-        local button = CreateFrame("Button", nil, main, "UIPanelButtonTemplate")
-        button:SetSize(126, 26)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 16 + (i - 1) * 132, -48)
-        button:SetText(tab.label)
+        local button = CreateFlatButton(main, tabWidth, 28, tab.label)
+        button:SetPoint("TOPLEFT", main, "TOPLEFT", 16 + (i - 1) * (tabWidth + 8), -52)
         button:SetScript("OnClick", function() self:ShowTab(tab.key) end)
         self.tabButtons[tab.key] = button
 
         local page = CreateFrame("Frame", nil, main)
-        page:SetPoint("TOPLEFT", main, "TOPLEFT", 0, -82)
-        page:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", 0, 58)
+        page:SetPoint("TOPLEFT", main, "TOPLEFT", 0, -86)
+        page:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", 0, 74)
         page:Hide()
         self.pages[tab.key] = page
     end
 
-    -- TAB 1: Dungeon und Aktivitaet
-    self.frame = self.pages.dungeon
-    self:CreateSectionHeader("Dungeon / Raid", -18)
-    local dInput = CreateFrame("EditBox", nil, self.frame)
-    dInput:SetSize(350, 24)
-    dInput:SetPoint("TOPLEFT", 28, -42)
-    ApplyPanel(dInput, COLORS.input)
+    -- ========================================================
+    -- TAB 1: Dungeon, Rollen, Gruppengroesse & Aktivitaet
+    -- ========================================================
+    local pDungeon = self.pages.dungeon
+
+    self:CreateSectionLabel(pDungeon, "Dungeon / Raid", 16, -6)
+    local dInput = CreateFrame("EditBox", nil, pDungeon)
+    dInput:SetSize(428, 30)
+    dInput:SetPoint("TOPLEFT", 16, -28)
+    ApplyPanel(dInput, COLORS.input, COLORS.borderDim)
     dInput:SetFontObject("ChatFontNormal")
-    dInput:SetTextInsets(6, 6, 0, 0)
+    dInput:SetTextInsets(10, 10, 0, 0)
     dInput:SetAutoFocus(false)
     dInput:SetMaxLetters(40)
     dInput:SetText(self.dungeonName)
@@ -503,109 +531,123 @@ function DungeonOrganizer:BuildUI()
     dInput:SetScript("OnEnterPressed", function(box) box:ClearFocus(); self:SaveSettings() end)
     self.dungeonInput = dInput
 
-    self:CreateSectionHeader("Gruppengroesse", -92)
-    local function setGroupSize(size, tank, healer, dps)
+    self:CreateSectionLabel(pDungeon, "Benötigte Rollen", 16, -72)
+    self.tankInput = self:CreateRoleCard(pDungeon, "Tank",   16,  -94, 136, 62, self.roleCounts.tank or 1)
+    self.healInput = self:CreateRoleCard(pDungeon, "Healer", 162, -94, 136, 62, self.roleCounts.healer or 1)
+    self.dpsInput  = self:CreateRoleCard(pDungeon, "DPS",    308, -94, 136, 62, self.roleCounts.dps or 3)
+
+    self:CreateSectionLabel(pDungeon, "Gruppengröße", 16, -172)
+    local function setGroupSize(size, tank, healer, dps, activeBtn)
         self.maxPlayers = size
         self.tankInput:SetText(tank)
         self.healInput:SetText(healer)
         self.dpsInput:SetText(dps)
+        for _, b in ipairs(self.groupButtons) do b:SetActive(b == activeBtn) end
         self:SaveSettings()
     end
-    local r5 = self:CreateRadio("5 Spieler", 28, -116, self.groupRadios, function() setGroupSize(5, 1, 1, 3) end)
-    local r10 = self:CreateRadio("10 Spieler", 148, -116, self.groupRadios, function() setGroupSize(10, 2, 2, 6) end)
-    local r25 = self:CreateRadio("25 Spieler", 278, -116, self.groupRadios, function() setGroupSize(25, 2, 5, 18) end)
-    local selectedGroup = self.maxPlayers == 10 and r10 or (self.maxPlayers == 25 and r25 or r5)
-    selectedGroup:SetChecked(true)
 
-    self:CreateSectionHeader("Aktivitaet", -164)
-    local hc = self:CreateRadio("Heroic", 28, -188, self.activityRadios, function()
-        self.adMode = "HC"
-        if self.dungeonInput:GetText() == "Random Dungeon" then self.dungeonInput:SetText("Daily HC") end
-        self:SaveSettings()
-    end)
-    local leveling = self:CreateRadio("Leveling", 148, -188, self.activityRadios, function()
-        self.adMode = "Leveling"
-        if self.dungeonInput:GetText() == "Daily HC" then self.dungeonInput:SetText("Random Dungeon") end
-        self:SaveSettings()
-    end)
-    local raid = self:CreateRadio("Raid", 278, -188, self.activityRadios, function()
-        self.adMode = "Raid"
-        self:SaveSettings()
-    end)
-    local selectedActivity = self.adMode == "Leveling" and leveling or (self.adMode == "Raid" and raid or hc)
-    selectedActivity:SetChecked(true)
+    local groupDefs = {
+        { size = 5,  label = "5 Spieler",  t = 1, h = 1, d = 3 },
+        { size = 10, label = "10 Spieler", t = 2, h = 2, d = 6 },
+        { size = 25, label = "25 Spieler", t = 2, h = 5, d = 18 },
+    }
+    for i, info in ipairs(groupDefs) do
+        local b = CreateFlatButton(pDungeon, 136, 28, info.label)
+        b:SetPoint("TOPLEFT", 16 + (i - 1) * 146, -194)
+        b:SetScript("OnClick", function(selfBtn)
+            setGroupSize(info.size, info.t, info.h, info.d, selfBtn)
+        end)
+        b:SetActive(self.maxPlayers == info.size)
+        table.insert(self.groupButtons, b)
+    end
 
-    -- TAB 2: Rollen
-    self.frame = self.pages.roles
-    self:CreateSectionHeader("Freie Plaetze nach Rolle", -18)
-    local hint = self.frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hint:SetPoint("TOPLEFT", 28, -44)
-    hint:SetWidth(350)
-    hint:SetJustifyH("LEFT")
-    hint:SetText("Lege fest, wie viele Spieler du fuer jede Rolle suchst.")
-    self.tankInput = self:CreateRoleInput("Tanks:", -86)
-    self.healInput = self:CreateRoleInput("Heals:", -126)
-    self.dpsInput = self:CreateRoleInput("DPS:", -166)
-    self.tankInput:SetText(tostring(self.roleCounts.tank or 1))
-    self.healInput:SetText(tostring(self.roleCounts.healer or 1))
-    self.dpsInput:SetText(tostring(self.roleCounts.dps or 3))
-    local roleNote = self.frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    roleNote:SetPoint("TOPLEFT", 28, -220)
-    roleNote:SetWidth(350)
-    roleNote:SetJustifyH("LEFT")
-    roleNote:SetText("|cffc5a66aHinweis:|r Bei einer erfolgreichen Einladung wird der entsprechende Rollenplatz reduziert.")
+    self:CreateSectionLabel(pDungeon, "Aktivität", 16, -236)
+    local function setActivity(mode, activeBtn)
+        self.adMode = mode
+        if mode == "HC" and self.dungeonInput:GetText() == "Random Dungeon" then
+            self.dungeonInput:SetText("Daily HC")
+        elseif mode == "Leveling" and self.dungeonInput:GetText() == "Daily HC" then
+            self.dungeonInput:SetText("Random Dungeon")
+        end
+        for _, b in ipairs(self.activityButtons) do b:SetActive(b == activeBtn) end
+        self:SaveSettings()
+    end
 
-    -- TAB 3: Channel-Auswahl
-    self.frame = self.pages.channels
-    self:CreateSectionHeader("Zu durchsuchende Chatkanaele", -18)
-    local channelHint = self.frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    channelHint:SetPoint("TOPLEFT", 28, -44)
-    channelHint:SetText("Das Addon sucht in beigetretenen Kanaelen nach diesen Namen:")
+    local actDefs = {
+        { mode = "HC",       label = "Heroic" },
+        { mode = "Leveling", label = "Leveling" },
+        { mode = "Raid",     label = "Raid" },
+    }
+    for i, info in ipairs(actDefs) do
+        local b = CreateFlatButton(pDungeon, 136, 28, info.label)
+        b:SetPoint("TOPLEFT", 16 + (i - 1) * 146, -258)
+        b:SetScript("OnClick", function(selfBtn)
+            setActivity(info.mode, selfBtn)
+        end)
+        b:SetActive(self.adMode == info.mode)
+        table.insert(self.activityButtons, b)
+    end
+
+    -- ========================================================
+    -- TAB 2: Channels
+    -- ========================================================
+    local pChan = self.pages.channels
+
+    self:CreateSectionLabel(pChan, "Ziel-Channels für LFM-Posts", 16, -6)
+    local channelHint = pChan:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    channelHint:SetPoint("TOPLEFT", 16, -28)
+    channelHint:SetText("Wähle die Channel-Nummern, in denen gesucht/gepostet wird:")
+
     self.channelChecks = {}
     local saved = {}
-    for _, name in ipairs(self.targetChannels) do saved[name] = true end
-    for i, name in ipairs(self.channelOptions) do
-        local check = CreateFrame("CheckButton", nil, self.frame, "UICheckButtonTemplate")
-        check:SetPoint("TOPLEFT", 24, -70 - (i - 1) * 38)
+    for _, num in ipairs(self.targetChannels) do saved[num] = true end
+
+    for i, num in ipairs(self.channelOptions) do
+        local check = CreateFrame("CheckButton", nil, pChan, "UICheckButtonTemplate")
+        check:SetPoint("TOPLEFT", 16, -56 - (i - 1) * 34)
         check:SetSize(24, 24)
-        check:SetChecked(saved[name] == true)
+        check:SetChecked(saved[num] == true)
+
         local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        label:SetPoint("LEFT", check, "RIGHT", 4, 0)
-        label:SetText(" " .. name)
+        label:SetPoint("LEFT", check, "RIGHT", 6, 0)
+        label:SetText("Channel " .. tostring(num))
+
         check:SetScript("OnClick", function()
             self.targetChannels = {}
-            for channel, control in pairs(self.channelChecks) do
-                if control:GetChecked() then table.insert(self.targetChannels, channel) end
+            for chNum, control in pairs(self.channelChecks) do
+                if control:GetChecked() then table.insert(self.targetChannels, chNum) end
             end
             table.sort(self.targetChannels)
             self:SaveSettings()
             self.activeChannels = {}
         end)
-        self.channelChecks[name] = check
+        self.channelChecks[num] = check
     end
-    local refresh = CreateFrame("Button", nil, self.frame, "UIPanelButtonTemplate")
-    refresh:SetSize(150, 26)
-    refresh:SetPoint("BOTTOMLEFT", 24, 16)
-    refresh:SetText("Kanaele aktualisieren")
+
+    local refresh = CreateFlatButton(pChan, 180, 28, "Channels aktualisieren")
+    refresh:SetPoint("TOPLEFT", 16, -172)
     refresh:SetScript("OnClick", function() self:RefreshChannels() end)
 
-    -- Fusszeile bleibt auf allen Tabs sichtbar
-    self.frame = main
-    self.btn = CreateFrame("Button", "DO_MainBtn", main, "UIPanelButtonTemplate")
-    self.btn:SetPoint("BOTTOMLEFT", 18, 16)
-    self.btn:SetSize(185, 30)
-    self.btn:SetText("Start Search")
+    -- ========================================================
+    -- FUSSZEILE (immer sichtbar)
+    -- ========================================================
+    local footerLine = main:CreateTexture(nil, "ARTWORK")
+    footerLine:SetPoint("BOTTOMLEFT", 16, 70)
+    footerLine:SetPoint("BOTTOMRIGHT", -16, 70)
+    footerLine:SetHeight(1)
+    footerLine:SetColorTexture(unpack(COLORS.accentLo))
+
+    self.btn = CreateFlatButton(main, 210, 32, "Start Search", COLORS.panelActive, { 0.45, 0.16, 0.12, 0.98 })
+    self.btn:SetPoint("BOTTOMLEFT", 16, 28)
     self.btn:SetScript("OnClick", function() self:ToggleSearch() end)
 
-    self.postBtn = CreateFrame("Button", "DO_PostBtn", main, "UIPanelButtonTemplate")
-    self.postBtn:SetPoint("BOTTOMRIGHT", -18, 16)
-    self.postBtn:SetSize(185, 30)
-    self.postBtn:SetText("Post LFM")
+    self.postBtn = CreateFlatButton(main, 210, 32, "Post LFM", COLORS.panelActive)
+    self.postBtn:SetPoint("BOTTOMRIGHT", -16, 28)
     self.postBtn:SetScript("OnClick", function() self:PostLFM(true) end)
 
     self.statusText = main:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    self.statusText:SetPoint("BOTTOM", main, "BOTTOM", 0, 52)
-    self.statusText:SetText("|cffc5a66aBereit|r")
+    self.statusText:SetPoint("BOTTOM", main, "BOTTOM", 0, 10)
+    self.statusText:SetText("|cffc5a66a• Bereit • Keine aktive Suche|r")
 
     self:ShowTab("dungeon")
     self:SaveSettings()
@@ -615,7 +657,7 @@ end
 myDO = DungeonOrganizer:New()
 SLASH_DUNGEONORGANIZER1 = "/do"
 SlashCmdList["DUNGEONORGANIZER"] = function()
-    if myDO and myDO.frame then
-        if myDO.frame:IsShown() then myDO.frame:Hide() else myDO.frame:Show() end
+    if myDO and myDO.mainFrame then
+        if myDO.mainFrame:IsShown() then myDO.mainFrame:Hide() else myDO.mainFrame:Show() end
     end
 end
